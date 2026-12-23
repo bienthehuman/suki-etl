@@ -3,11 +3,14 @@ package pipeline
 import "sync"
 
 // batch is a run of movements in ID order. Once it and every batch before it
-// are saved, everything up to through is.
+// are saved, everything up to through is, apart from the gaps that are saved
+// with it. A batch that only settles gaps has no through.
 type batch struct {
 	number    int
 	movements []movement
 	through   int64
+
+	opened, filled, abandoned []gap
 }
 
 // progress works out how far the checkpoint may move while workers finish
@@ -16,6 +19,7 @@ type progress struct {
 	mu       sync.Mutex
 	begun    int
 	next     int
+	through  int64
 	finished map[int]int64
 }
 
@@ -43,10 +47,12 @@ func (p *progress) finish(b batch) (checkpoint int64, moved bool) {
 	for {
 		through, ok := p.finished[p.next]
 		if !ok {
-			return checkpoint, moved
+			return p.through, moved
 		}
 		delete(p.finished, p.next)
 		p.next++
-		checkpoint, moved = through, true
+		if through > p.through {
+			p.through, moved = through, true
+		}
 	}
 }

@@ -101,8 +101,7 @@ func TestTheBacklogClearsAfterADatabaseOutage(t *testing.T) {
 	test.waitUntil(t, "the first movements are stored", func() bool { return test.isCopied(t) })
 
 	proxy.stop()
-	// One writer commits in ID order. Late commits need gap tracking...
-	test.load(t, loadgen.Options{Rate: 1000, Duration: 2 * time.Second, Writers: 1})
+	test.load(t, outOfOrder)
 	time.Sleep(time.Second)
 	if test.isCopied(t) {
 		t.Fatal("movements were stored during the outage")
@@ -229,6 +228,9 @@ func (p *pipelineTest) pipeline(t *testing.T, store *sql.DB, settings pipeline.C
 
 	settings.Source, settings.SourceName, settings.Store = p.reader, p.database, store
 	settings.ShutdownTimeout = 10 * time.Second
+	if settings.GapTimeout == 0 {
+		settings.GapTimeout = 5 * time.Minute
+	}
 	created, err := pipeline.New(settings)
 	if err != nil {
 		t.Fatal(err)
