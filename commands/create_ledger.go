@@ -45,14 +45,23 @@ type readerLogin struct {
 	database, user, password string
 }
 
-// ledgerReader reads the ledger's database and login from SUKI_DATABASE_URL.
+// ledgerReader is sukiLogin for the commands that also need the test server.
 func ledgerReader(ctx context.Context) (readerLogin, error) {
-	connections := config.From(ctx).Database.Connections
-	if connections["suki"].URL == "" || connections["ledger"].URL == "" {
-		return readerLogin{}, errors.New("set SUKI_DATABASE_URL and LEDGER_ADMIN_URL first")
+	if config.From(ctx).Database.Connections["ledger"].URL == "" {
+		return readerLogin{}, errors.New("set LEDGER_ADMIN_URL first")
 	}
 
-	parsed, err := url.Parse(connections["suki"].URL)
+	return sukiLogin(ctx)
+}
+
+// sukiLogin reads the ledger's database and login from SUKI_DATABASE_URL.
+func sukiLogin(ctx context.Context) (readerLogin, error) {
+	address := config.From(ctx).Database.Connections["suki"].URL
+	if address == "" {
+		return readerLogin{}, errors.New("set SUKI_DATABASE_URL first")
+	}
+
+	parsed, err := url.Parse(address)
 	if err != nil {
 		return readerLogin{}, errors.New("SUKI_DATABASE_URL isn't a valid URL")
 	}

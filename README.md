@@ -2,7 +2,7 @@
 
 Agos (Filipino for "flow") streams [Suki](https://github.com/bienthehuman/suki)'s stock movements into a live warehouse dashboard. It reads Suki's append-only stock ledger without changing Suki, keeps its own PostgreSQL reporting store, and is built with [Laravel for Go](https://laravel.com/go).
 
-**Status:** scaffold, reporting tables, a test ledger and a load generator. The pipeline and dashboard are not built yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
+**Status:** scaffold, reporting tables, a test ledger, a load generator and the pipeline that copies movements. Gap tracking, totals and the dashboard are not built yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
 
 ## Requirements
 
@@ -57,6 +57,22 @@ GRANT SELECT ON suki.stock_movements TO 'agos_reader'@'%';
 GRANT SELECT ON suki.products TO 'agos_reader'@'%';
 GRANT SELECT ON suki.warehouses TO 'agos_reader'@'%';
 ```
+
+## Running the pipeline
+
+`pipeline:run` copies movements from the ledger into PostgreSQL until it's stopped:
+
+```shell
+go run . pipeline:run --workers=4 --batch=5000 --queue=8
+```
+
+- One reader polls the ledger by ID every 200 ms and fills a bounded queue. When PostgreSQL slows down, the queue fills and the reader waits.
+- Workers save each batch in one transaction. The checkpoint moves only when every lower batch is saved, and a batch that is read twice changes nothing.
+- When a database goes away, the pipeline keeps retrying, waiting up to 30 seconds between attempts.
+- On Ctrl+C or `SIGTERM` it stops reading and has 10 seconds to save what is queued.
+- Rows that fail a check go to `rejected_movements` with the reason.
+
+It refuses to start if its login can do more than read the three tables, or if a column it reads is missing.
 
 ## Generating load
 
