@@ -6,6 +6,55 @@
 
 @source inline("flex items-center justify-between gap-1 rounded-md border border-gray-200 border-gray-300 border-gray-900 bg-gray-900 hover:bg-gray-50 px-3 py-1.5 text-sm text-white text-gray-400 text-gray-700");
 
+@theme inline {
+    --color-page: var(--page);
+    --color-surface: var(--surface);
+    --color-ink: var(--ink);
+    --color-muted: var(--muted);
+    --color-line: var(--line);
+    --color-axis: var(--axis);
+    --color-accent: var(--accent);
+}
+
+/* The chart colors are in an order that stays apart for color-blind readers.
+   Keep it when changing one. */
+:root {
+    color-scheme: light dark;
+    --page: #f9f9f9;
+    --surface: #ffffff;
+    --ink: #191919;
+    --muted: #666666;
+    --line: #e7e7e7;
+    --axis: #c2c2c2;
+    --accent: #2370cd;
+    --type-1: #257de0;
+    --type-2: #f47230;
+    --type-3: #00b894;
+    --type-4: #f2a600;
+    --type-5: #ee7fac;
+    --type-6: #008a17;
+    --type-7: #6a4ce2;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --page: #0b0b0b;
+        --surface: #191919;
+        --ink: #efefef;
+        --muted: #9c9c9c;
+        --line: #303030;
+        --axis: #474747;
+        --accent: #338ced;
+        --type-1: #338ced;
+        --type-2: #e76624;
+        --type-3: #00a888;
+        --type-4: #d28e05;
+        --type-5: #e24d8b;
+        --type-6: #0aac23;
+        --type-7: #9887ef;
+    }
+}
+
 @theme {
     --font-sans:
         'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',

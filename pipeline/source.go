@@ -19,26 +19,24 @@ type source struct {
 
 // checkColumns fails when Suki has renamed or dropped a column Agos reads.
 func (s source) checkColumns(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx,
-		"select column_name from information_schema.columns where table_schema = database() and table_name = 'stock_movements'")
-	if err != nil {
-		return fmt.Errorf("reading the ledger's columns: %w", err)
-	}
-	defer rows.Close()
+	for table, columns := range map[string][]string{
+		"stock_movements": columns,
+		"products":        {"id", "sku", "name", "reorder_point"},
+		"warehouses":      {"id", "name"},
+	} {
+		missing := slices.Clone(columns)
+		if err := each(ctx, s.db, "select column_name from information_schema.columns where table_schema = database() and table_name = '"+table+"'", func(rows *sql.Rows) error {
+			var column string
+			err := rows.Scan(&column)
+			missing = slices.DeleteFunc(missing, func(name string) bool { return strings.EqualFold(name, column) })
 
-	missing := slices.Clone(columns)
-	for rows.Next() {
-		var column string
-		if err := rows.Scan(&column); err != nil {
 			return err
+		}); err != nil {
+			return fmt.Errorf("reading the columns of %s: %w", table, err)
 		}
-		missing = slices.DeleteFunc(missing, func(name string) bool { return strings.EqualFold(name, column) })
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("Suki's stock_movements table no longer has the columns Agos reads: %s", strings.Join(missing, ", "))
+		if len(missing) > 0 {
+			return fmt.Errorf("Suki's %s table no longer has the columns Agos reads: %s", table, strings.Join(missing, ", "))
+		}
 	}
 
 	return nil
