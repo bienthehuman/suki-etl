@@ -1,0 +1,64 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ci-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    go:
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        services:
+            postgres:
+                image: postgres:16
+                env:
+                    POSTGRES_DB: agos
+                    POSTGRES_PASSWORD: secret
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 2s
+                    --health-timeout 5s
+                    --health-retries 30
+        env:
+            DATABASE_URL: postgres://postgres:secret@127.0.0.1/agos
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-go@v5
+              with:
+                  go-version-file: go.mod
+            - name: Format
+              run: test -z "$(gofmt -l . | tee /dev/stderr)"
+            - name: Modules
+              run: go mod verify && go mod tidy -diff
+            - name: Build
+              run: go build ./...
+            - name: Vet
+              run: go vet ./...
+            - name: Migrate from empty
+              run: go run . migrate --force
+            - name: Test
+              run: go test -race ./...
+
+    frontend:
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+                  cache: npm
+            - run: npm ci
+            - run: npm run check
+            - run: npm run types:check
+            - run: npm run build
