@@ -53,6 +53,24 @@ func Create(ctx context.Context, admin *sql.DB, database, user, password string)
 	return createReader(ctx, admin, database, user, password)
 }
 
+// RequireTestLedger returns an error unless Create made database and it holds
+// nothing else. Anything that writes to a ledger must call it first.
+func RequireTestLedger(ctx context.Context, admin *sql.DB, database string) error {
+	if !identifier.MatchString(database) {
+		return fmt.Errorf("the database %q may only use letters, digits and underscores", database)
+	}
+
+	tables, marked, err := inspect(ctx, admin, database)
+	if err != nil {
+		return err
+	}
+	if !marked || tables != len(Tables)+1 {
+		return fmt.Errorf("the database %q isn't a test ledger, so nothing was written: make one with ledger:create", database)
+	}
+
+	return nil
+}
+
 // CheckReadOnly returns an error unless the login behind reader can select
 // from Tables in database and do nothing else.
 func CheckReadOnly(ctx context.Context, reader *sql.DB, database string) error {
@@ -110,19 +128,27 @@ func refuseAdmin(ctx context.Context, admin *sql.DB, user string) error {
 }
 
 func refuseForeignDatabase(ctx context.Context, admin *sql.DB, database string) error {
-	var tables, markers int
-	err := admin.QueryRowContext(ctx,
-		"select count(*), count(case when table_name = ? then 1 end) from information_schema.tables where table_schema = ?",
-		marker, database,
-	).Scan(&tables, &markers)
+	tables, marked, err := inspect(ctx, admin, database)
 	if err != nil {
 		return err
 	}
-	if tables > 0 && markers == 0 {
+	if tables > 0 && !marked {
 		return fmt.Errorf("the database %q already holds tables and isn't a test ledger, so nothing was changed", database)
 	}
 
 	return nil
+}
+
+func inspect(ctx context.Context, admin *sql.DB, database string) (tables int, marked bool, err error) {
+	err = admin.QueryRowContext(ctx,
+		"select count(*), count(case when table_name = ? then 1 end) > 0 from information_schema.tables where table_schema = ?",
+		marker, database,
+	).Scan(&tables, &marked)
+	if err != nil {
+		return 0, false, fmt.Errorf("looking for a test ledger: %w", err)
+	}
+
+	return tables, marked, nil
 }
 
 // createReader never alters a login that already exists: the caller finds out
