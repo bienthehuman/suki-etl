@@ -2,7 +2,7 @@
 
 Agos (Filipino for "flow") streams [Suki](https://github.com/bienthehuman/suki)'s stock movements into a live warehouse dashboard. It reads Suki's append-only stock ledger without changing Suki, keeps its own PostgreSQL reporting store, and is built with [Laravel for Go](https://laravel.com/go).
 
-**Status:** scaffold, reporting tables and a test ledger. The pipeline and dashboard are not built yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
+**Status:** scaffold, reporting tables, a test ledger and a load generator. The pipeline and dashboard are not built yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
 
 ## Requirements
 
@@ -57,6 +57,18 @@ GRANT SELECT ON suki.stock_movements TO 'agos_reader'@'%';
 GRANT SELECT ON suki.products TO 'agos_reader'@'%';
 GRANT SELECT ON suki.warehouses TO 'agos_reader'@'%';
 ```
+
+## Generating load
+
+`ledger:load` writes generated movements to the test ledger:
+
+```shell
+go run . ledger:load --rate=1000 --duration=10m
+```
+
+It uses 20 parallel writers, mixes Suki's movement types, rolls back 1% of transactions and holds 1% open for 100 to 500 ms before committing. It fails if the committed rate misses the target by more than 5%, and refuses any database that `ledger:create` didn't make.
+
+Each committed movement is logged to a CSV file in `storage/logs` with its ID and commit time in milliseconds. The time is taken just before the commit is sent, so delays measured from it are never understated.
 
 ## Versions
 

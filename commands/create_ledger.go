@@ -23,27 +23,44 @@ func (*CreateLedger) Description() string {
 }
 
 func (*CreateLedger) Run(ctx context.Context, c *console.Console) error {
-	connections := config.From(ctx).Database.Connections
-	if connections["suki"].URL == "" || connections["ledger"].URL == "" {
-		return errors.New("set SUKI_DATABASE_URL and LEDGER_ADMIN_URL first")
-	}
-
-	reader, err := url.Parse(connections["suki"].URL)
+	reader, err := ledgerReader(ctx)
 	if err != nil {
-		return errors.New("SUKI_DATABASE_URL isn't a valid URL")
-	}
-	database := strings.TrimPrefix(reader.Path, "/")
-	password, _ := reader.User.Password()
-
-	admin := db.From(db.Connection(ctx, "ledger")).Pool()
-	if err := ledger.Create(ctx, admin, database, reader.User.Username(), password); err != nil {
 		return err
 	}
-	if err := ledger.CheckReadOnly(ctx, db.From(db.Connection(ctx, "suki")).Pool(), database); err != nil {
+
+	admin := db.From(db.Connection(ctx, "ledger")).Pool()
+	if err := ledger.Create(ctx, admin, reader.database, reader.user, reader.password); err != nil {
+		return err
+	}
+	if err := ledger.CheckReadOnly(ctx, db.From(db.Connection(ctx, "suki")).Pool(), reader.database); err != nil {
 		return fmt.Errorf("the test ledger exists, but its login isn't safe to use: %w", err)
 	}
 
-	c.Successf("The test ledger `%s` is ready, and `%s` can only read it.", database, reader.User.Username())
+	c.Successf("The test ledger `%s` is ready, and `%s` can only read it.", reader.database, reader.user)
 
 	return nil
+}
+
+type readerLogin struct {
+	database, user, password string
+}
+
+// ledgerReader reads the ledger's database and login from SUKI_DATABASE_URL.
+func ledgerReader(ctx context.Context) (readerLogin, error) {
+	connections := config.From(ctx).Database.Connections
+	if connections["suki"].URL == "" || connections["ledger"].URL == "" {
+		return readerLogin{}, errors.New("set SUKI_DATABASE_URL and LEDGER_ADMIN_URL first")
+	}
+
+	parsed, err := url.Parse(connections["suki"].URL)
+	if err != nil {
+		return readerLogin{}, errors.New("SUKI_DATABASE_URL isn't a valid URL")
+	}
+	password, _ := parsed.User.Password()
+
+	return readerLogin{
+		database: strings.TrimPrefix(parsed.Path, "/"),
+		user:     parsed.User.Username(),
+		password: password,
+	}, nil
 }
