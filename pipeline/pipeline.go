@@ -33,6 +33,12 @@ type Config struct {
 	BatchSize       int
 	QueueSize       int
 	ShutdownTimeout time.Duration
+
+	// GapTimeout is how long a missing movement ID is rechecked before it is
+	// taken for a rollback.
+	GapTimeout time.Duration
+	// IgnoreGaps turns gap tracking off, for the test that shows it is needed.
+	IgnoreGaps bool
 }
 
 type Pipeline struct {
@@ -74,7 +80,7 @@ func (p *Pipeline) Stats() Stats {
 // batches it has already queued until the shutdown timeout to be saved. What
 // isn't saved by then is read again on the next run.
 func (p *Pipeline) Run(ctx context.Context) error {
-	checkpoint, err := p.start(ctx)
+	checkpoint, open, err := p.start(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -82,7 +88,7 @@ func (p *Pipeline) Run(ctx context.Context) error {
 
 		return err
 	}
-	slog.InfoContext(ctx, "The pipeline started.", "source", p.config.SourceName, "after", checkpoint)
+	slog.InfoContext(ctx, "The pipeline started.", "source", p.config.SourceName, "after", checkpoint, "open_gaps", len(open))
 
 	saving, stopSaving := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopSaving()
@@ -95,7 +101,7 @@ func (p *Pipeline) Run(ctx context.Context) error {
 		workers.Go(func() { p.work(saving) })
 	}
 
-	p.readFrom(ctx, checkpoint)
+	p.readFrom(ctx, checkpoint, open)
 	close(p.queue)
 	workers.Wait()
 
@@ -108,28 +114,33 @@ func (p *Pipeline) Run(ctx context.Context) error {
 	return nil
 }
 
-func (p *Pipeline) start(ctx context.Context) (checkpoint int64, err error) {
+func (p *Pipeline) start(ctx context.Context) (checkpoint int64, open gaps, err error) {
 	if err := retry(ctx, "Connecting to the ledger", p.config.Source.PingContext); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := ledger.CheckReadOnly(ctx, p.config.Source, p.config.SourceName); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := p.source.checkColumns(ctx); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 
 	err = retry(ctx, "Reading the checkpoint", func(ctx context.Context) (err error) {
 		checkpoint, err = p.store.checkpoint(ctx)
+		if err != nil {
+			return err
+		}
+		open, err = p.store.openGaps(ctx)
 
 		return err
 	})
 	p.progress = newProgress()
 
-	return checkpoint, err
+	return checkpoint, open, err
 }
 
-func (p *Pipeline) readFrom(ctx context.Context, after int64) {
+func (p *Pipeline) readFrom(ctx context.Context, after int64, open gaps) {
+	var rechecked time.Time
 	for ctx.Err() == nil {
 		var movements []movement
 		err := retry(ctx, "Reading the ledger", func(ctx context.Context) (err error) {
@@ -142,8 +153,19 @@ func (p *Pipeline) readFrom(ctx context.Context, after int64) {
 		}
 
 		if len(movements) > 0 {
-			after = movements[len(movements)-1].ID
-			if !p.enqueue(ctx, batch{movements: movements, through: after}) {
+			next := batch{movements: movements, through: movements[len(movements)-1].ID}
+			if !p.config.IgnoreGaps {
+				next.opened = open.find(ctx, after, movements, time.Now())
+			}
+			after = next.through
+			if !p.enqueue(ctx, next) {
+				return
+			}
+		}
+
+		if !p.config.IgnoreGaps && time.Since(rechecked) >= pollInterval {
+			rechecked = time.Now()
+			if !p.recheck(ctx, open) {
 				return
 			}
 		}

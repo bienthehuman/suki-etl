@@ -18,3 +18,14 @@ func TestTheCheckpointWaitsForEveryLowerBatch(t *testing.T) {
 		t.Errorf("after the second batch the checkpoint is %d (moved: %t), want 30", checkpoint, moved)
 	}
 }
+
+func TestSettlingGapsDoesNotMoveTheCheckpointBack(t *testing.T) {
+	p := newProgress()
+	read := batch{number: p.begin(), through: 10}
+	settled := batch{number: p.begin()}
+
+	p.finish(read)
+	if checkpoint, moved := p.finish(settled); moved {
+		t.Errorf("settling a gap moved the checkpoint to %d", checkpoint)
+	}
+}

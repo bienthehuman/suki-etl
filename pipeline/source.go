@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -45,6 +46,15 @@ func (s source) checkColumns(ctx context.Context) error {
 
 func (s source) after(ctx context.Context, id int64, limit int) ([]movement, error) {
 	return s.movements(ctx, "id > ? order by id limit ?", id, limit)
+}
+
+func (s source) withIDs(ctx context.Context, ids []int64) ([]movement, error) {
+	list := make([]string, len(ids))
+	for i, id := range ids {
+		list[i] = strconv.FormatInt(id, 10)
+	}
+
+	return s.movements(ctx, "id in ("+strings.Join(list, ", ")+") order by id")
 }
 
 func (s source) movements(ctx context.Context, where string, args ...any) ([]movement, error) {

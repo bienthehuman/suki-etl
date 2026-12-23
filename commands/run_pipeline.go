@@ -42,6 +42,7 @@ func (r *RunPipeline) Run(ctx context.Context, c *console.Console) error {
 		BatchSize:       r.batch,
 		QueueSize:       r.queue,
 		ShutdownTimeout: 10 * time.Second,
+		GapTimeout:      5 * time.Minute,
 	})
 	if err != nil {
 		return err

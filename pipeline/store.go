@@ -22,6 +22,25 @@ func (s store) checkpoint(ctx context.Context) (int64, error) {
 	return id, err
 }
 
+func (s store) openGaps(ctx context.Context) (gaps, error) {
+	rows, err := s.db.QueryContext(ctx, "select movement_id, first_seen_at from pipeline_gaps where status = 'open'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	open := gaps{}
+	for rows.Next() {
+		var g gap
+		if err := rows.Scan(&g.id, &g.firstSeen); err != nil {
+			return nil, err
+		}
+		open[g.id] = g.firstSeen
+	}
+
+	return open, rows.Err()
+}
+
 // saveCheckpoint never moves the checkpoint back, whichever order workers
 // call it in.
 func (s store) saveCheckpoint(ctx context.Context, id int64) error {
@@ -63,7 +82,37 @@ func (s store) save(ctx context.Context, b batch) error {
 		return err
 	}
 
+	// Another worker may settle a gap before the batch that opened it is
+	// saved, so opening one never overwrites how it was settled...
+	if err := saveGaps(ctx, tx, b.opened, "open", "nothing"); err != nil {
+		return err
+	}
+	if err := saveGaps(ctx, tx, b.filled, "filled", "update set status = excluded.status"); err != nil {
+		return err
+	}
+	if err := saveGaps(ctx, tx, b.abandoned, "abandoned", "update set status = excluded.status"); err != nil {
+		return err
+	}
+
 	return tx.Commit()
+}
+
+func saveGaps(ctx context.Context, tx *sql.Tx, gaps []gap, status, onConflict string) error {
+	if len(gaps) == 0 {
+		return nil
+	}
+
+	ids, firstSeen := make([]int64, len(gaps)), make([]time.Time, len(gaps))
+	for i, g := range gaps {
+		ids[i], firstSeen[i] = g.id, g.firstSeen
+	}
+	_, err := tx.ExecContext(ctx,
+		"insert into pipeline_gaps (movement_id, first_seen_at, status) "+
+			"select id, first_seen_at, $3 from unnest($1::bigint[], $2::timestamptz[]) as gaps (id, first_seen_at) "+
+			"on conflict (movement_id) do "+onConflict,
+		ids, firstSeen, status)
+
+	return err
 }
 
 // movementColumns holds movements by column, so one statement can insert them

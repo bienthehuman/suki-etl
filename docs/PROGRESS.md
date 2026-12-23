@@ -10,7 +10,7 @@ Statuses: not started, in progress, in review, merged.
 | 2 | PostgreSQL tables, the test copy of the ledger, read-only login | Merged |
 | 3 | Load generator | Merged |
 | 4 | Reader, queue, workers, checkpoint | In review |
-| 5 | Gap tracking | Not started |
+| 5 | Gap tracking | In review |
 | 6 | Totals and the reconcile command | Not started |
 | 7 | Live dashboard | Not started |
 | 8 | Load test, results, README and demo recording | Not started |
