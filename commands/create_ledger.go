@@ -1,0 +1,49 @@
+package commands
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"go.laravel.com/config"
+	"go.laravel.com/console"
+	"go.laravel.com/db"
+
+	"app/ledger"
+)
+
+// CreateLedger builds the test copy of Suki's ledger that SUKI_DATABASE_URL names.
+type CreateLedger struct{}
+
+func (*CreateLedger) Name() string { return "ledger:create" }
+func (*CreateLedger) Description() string {
+	return "Create a test copy of Suki's stock ledger and its read-only login"
+}
+
+func (*CreateLedger) Run(ctx context.Context, c *console.Console) error {
+	connections := config.From(ctx).Database.Connections
+	if connections["suki"].URL == "" || connections["ledger"].URL == "" {
+		return errors.New("set SUKI_DATABASE_URL and LEDGER_ADMIN_URL first")
+	}
+
+	reader, err := url.Parse(connections["suki"].URL)
+	if err != nil {
+		return errors.New("SUKI_DATABASE_URL isn't a valid URL")
+	}
+	database := strings.TrimPrefix(reader.Path, "/")
+	password, _ := reader.User.Password()
+
+	admin := db.From(db.Connection(ctx, "ledger")).Pool()
+	if err := ledger.Create(ctx, admin, database, reader.User.Username(), password); err != nil {
+		return err
+	}
+	if err := ledger.CheckReadOnly(ctx, db.From(db.Connection(ctx, "suki")).Pool(), database); err != nil {
+		return fmt.Errorf("the test ledger exists, but its login isn't safe to use: %w", err)
+	}
+
+	c.Successf("The test ledger `%s` is ready, and `%s` can only read it.", database, reader.User.Username())
+
+	return nil
+}
