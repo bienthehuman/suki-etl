@@ -8,6 +8,7 @@ These rules override anything below them.
 
 **Workflow**
 
+- Read `docs/SPEC.md` for the full spec and `docs/PROGRESS.md` for what is done. Update the status in `docs/PROGRESS.md` in every pull request.
 - One pull request per row of the delivery plan, stacked on the one before it. Stop when two are open.
 - Never push to `main`, and never weaken, skip or delete a test to make it pass.
 - Every pull request lists its manual test steps and anything it could not verify.

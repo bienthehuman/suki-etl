@@ -2,7 +2,7 @@
 
 Agos (Filipino for "flow") streams [Suki](https://github.com/bienthehuman/suki)'s stock movements into a live warehouse dashboard. It reads Suki's append-only stock ledger without changing Suki, keeps its own PostgreSQL reporting store, and is built with [Laravel for Go](https://laravel.com/go).
 
-**Status:** scaffold only. The pipeline and dashboard are not built yet.
+**Status:** scaffold only. The pipeline and dashboard are not built yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
 
 ## Requirements
 
