@@ -57,11 +57,26 @@ func (s source) withIDs(ctx context.Context, ids []int64) ([]movement, error) {
 	return s.movements(ctx, "id in ("+strings.Join(list, ", ")+") order by id")
 }
 
+func (s source) between(ctx context.Context, after, through int64, limit int) ([]movement, error) {
+	return s.movements(ctx, "id > ? and id <= ? order by id limit ?", after, through, limit)
+}
+
+func (s source) countAfter(ctx context.Context, id int64) (count int64, err error) {
+	err = s.db.QueryRowContext(ctx, "select count(*) from stock_movements where id > ?", id).Scan(&count)
+
+	return count, err
+}
+
 func (s source) movements(ctx context.Context, where string, args ...any) ([]movement, error) {
 	rows, err := s.db.QueryContext(ctx, "select "+strings.Join(columns, ", ")+" from stock_movements where "+where, args...)
 	if err != nil {
 		return nil, err
 	}
+
+	return scanMovements(rows)
+}
+
+func scanMovements(rows *sql.Rows) ([]movement, error) {
 	defer rows.Close()
 
 	var movements []movement

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -53,8 +54,9 @@ func (s store) saveCheckpoint(ctx context.Context, id int64) error {
 	return err
 }
 
-// save stores a batch in one transaction. Rows that an earlier attempt or run
-// already stored are left alone, so saving a batch again changes nothing.
+// save stores a batch and counts it in one transaction. Rows that an earlier
+// attempt or run already stored are left alone and aren't counted, so saving a
+// batch again changes nothing.
 func (s store) save(ctx context.Context, b batch) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -75,7 +77,13 @@ func (s store) save(ctx context.Context, b batch) error {
 		valid.add(m)
 	}
 
-	if err := valid.insert(ctx, tx); err != nil {
+	inserted, err := valid.insert(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := countMovements(slices.DeleteFunc(slices.Clone(b.movements), func(m movement) bool {
+		return !inserted[m.ID]
+	})).add(ctx, tx); err != nil {
 		return err
 	}
 	if err := rejected.insert(ctx, tx); err != nil {
@@ -142,18 +150,32 @@ func (c *movementColumns) add(m movement) {
 	c.createdAt = append(c.createdAt, *m.CreatedAt)
 }
 
-func (c *movementColumns) insert(ctx context.Context, tx *sql.Tx) error {
+// insert returns the IDs of the movements that weren't stored before.
+func (c *movementColumns) insert(ctx context.Context, tx *sql.Tx) (map[int64]bool, error) {
+	inserted := make(map[int64]bool, len(c.ids))
 	if len(c.ids) == 0 {
-		return nil
+		return inserted, nil
 	}
 
-	_, err := tx.ExecContext(ctx,
+	rows, err := tx.QueryContext(ctx,
 		"insert into movements (id, product_id, warehouse_id, quantity, type, reference_type, reference_id, created_at) "+
 			"select * from unnest($1::bigint[], $2::bigint[], $3::bigint[], $4::int[], $5::text[], $6::text[], $7::bigint[], $8::timestamptz[]) "+
-			"on conflict (id) do nothing",
+			"on conflict (id) do nothing returning id",
 		c.ids, c.products, c.warehouses, c.quantities, c.types, c.referenceTypes, c.referenceIDs, c.createdAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 
-	return err
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		inserted[id] = true
+	}
+
+	return inserted, rows.Err()
 }
 
 type rejectedColumns struct {

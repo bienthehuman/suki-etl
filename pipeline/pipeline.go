@@ -20,6 +20,8 @@ const (
 	attemptTimeout = 30 * time.Second
 	firstRetry     = 250 * time.Millisecond
 	longestRetry   = 30 * time.Second
+
+	deadlockDetected = "40P01"
 )
 
 type Config struct {
@@ -195,7 +197,7 @@ func (p *Pipeline) enqueue(ctx context.Context, b batch) bool {
 func (p *Pipeline) work(ctx context.Context) {
 	for b := range p.queue {
 		if err := retry(ctx, "Saving a batch", func(ctx context.Context) error {
-			return p.store.save(ctx, b)
+			return retryDeadlocks(ctx, func() error { return p.store.save(ctx, b) })
 		}); err != nil {
 			continue
 		}
@@ -231,6 +233,22 @@ func retry(ctx context.Context, action string, do func(context.Context) error) e
 		slog.WarnContext(ctx, action+" failed. Trying again.", "error", err, "wait", wait)
 		sleep(ctx, wait)
 	}
+}
+
+// retryDeadlocks tries again at once, up to three times, because PostgreSQL has
+// already let the other transaction through.
+func retryDeadlocks(ctx context.Context, do func() error) error {
+	err := do()
+	for range 3 {
+		var failure interface{ SQLState() string }
+		if !errors.As(err, &failure) || failure.SQLState() != deadlockDetected {
+			return err
+		}
+		slog.WarnContext(ctx, "A batch was deadlocked. Trying again.")
+		err = do()
+	}
+
+	return err
 }
 
 func sleep(ctx context.Context, wait time.Duration) {
