@@ -18,9 +18,11 @@ func TestTheGeneratorHoldsItsRateAndLogsEveryCommit(t *testing.T) {
 	test.client.Command("ledger:create").AssertSuccessful()
 
 	started := time.Now()
+	// Finishing the transactions that are held open adds a little to every
+	// run, so the run is long enough for that not to hide the rate...
 	result, commits := test.load(t, loadgen.Options{
 		Rate:          400,
-		Duration:      3 * time.Second,
+		Duration:      10 * time.Second,
 		Writers:       20,
 		RollbackShare: 0.1,
 		DelayShare:    0.1,
