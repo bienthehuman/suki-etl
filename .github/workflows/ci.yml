@@ -29,8 +29,20 @@ jobs:
                     --health-interval 2s
                     --health-timeout 5s
                     --health-retries 30
+            mysql:
+                image: mysql:8.4
+                env:
+                    MYSQL_ROOT_PASSWORD: secret
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -psecret"
+                    --health-interval 2s
+                    --health-timeout 5s
+                    --health-retries 60
         env:
             DATABASE_URL: postgres://postgres:secret@127.0.0.1/agos
+            LEDGER_ADMIN_URL: mysql://root:secret@127.0.0.1:3306
         steps:
             - uses: actions/checkout@v4
             - uses: actions/setup-go@v5

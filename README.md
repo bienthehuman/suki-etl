@@ -2,22 +2,25 @@
 
 Agos (Filipino for "flow") streams [Suki](https://github.com/bienthehuman/suki)'s stock movements into a live warehouse dashboard. It reads Suki's append-only stock ledger without changing Suki, keeps its own PostgreSQL reporting store, and is built with [Laravel for Go](https://laravel.com/go).
 
-**Status:** scaffold only. The pipeline and dashboard are not built yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
+**Status:** scaffold, reporting tables and a test ledger. The pipeline and dashboard are not built yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
 
 ## Requirements
 
 - Go 1.27 or later
 - Node.js 22.18 or later in the 22.x line, or 24.11 or later in the 24.x line
 - PostgreSQL 16
+- MySQL 8.4, for the test ledger
 
 ## Setup
 
 ```shell
 cp .env.example .env        # then set DATABASE_URL to match your PostgreSQL login
 createdb agos
+docker run -d --name agos-mysql -e MYSQL_ROOT_PASSWORD=secret -p 127.0.0.1:3306:3306 mysql:8.4
 npm ci
 go run . key:generate
 go run . migrate
+go run . ledger:create       # wait for MySQL to finish starting first
 npm run build
 go run .                    # http://localhost:8000
 ```
@@ -32,13 +35,28 @@ CI runs these on every pull request:
 gofmt -l .                  # prints nothing when formatted
 go vet ./...
 go mod tidy -diff
-go test -race ./...         # needs PostgreSQL
+go test -race ./...         # needs PostgreSQL and MySQL
 npm run check
 npm run types:check
 npm run build
 ```
 
-Tests create and use their own databases, named `agos_test_1` and up, beside the one in `DATABASE_URL`.
+Tests create and use their own databases, named `agos_test_1` and up, beside the one in `DATABASE_URL`. The ledger tests also create and drop MySQL databases and logins named `agos_test_*` on the server in `LEDGER_ADMIN_URL`.
+
+## The ledger Agos reads
+
+Agos reads the MySQL database in `SUKI_DATABASE_URL` with a login that can only select from `stock_movements`, `products` and `warehouses`.
+
+For development and tests, `ledger:create` builds a copy of those three tables and that login. The copy matches Suki's migrations at commit `258769a`, except that `created_by` has no foreign key, because there is no `users` table. The command refuses any database that already holds tables it didn't make, so it can't touch Suki's own.
+
+To read a real Suki instead, have its database administrator create the login:
+
+```sql
+CREATE USER 'agos_reader'@'%' IDENTIFIED BY 'a-strong-password';
+GRANT SELECT ON suki.stock_movements TO 'agos_reader'@'%';
+GRANT SELECT ON suki.products TO 'agos_reader'@'%';
+GRANT SELECT ON suki.warehouses TO 'agos_reader'@'%';
+```
 
 ## Versions
 
