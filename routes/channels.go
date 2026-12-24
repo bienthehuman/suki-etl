@@ -8,7 +8,8 @@ import (
 )
 
 func Channels(channel *routing.Channels) {
-	channel.Private("example-channel", func(_ *web.Request, _ *models.User) (bool, error) {
+	// Every signed-in user may see the dashboard...
+	channel.Private("dashboard", func(_ *web.Request, _ *models.User) (bool, error) {
 		return true, nil
 	})
 }

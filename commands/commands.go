@@ -6,6 +6,7 @@ var All = []laravel.Command{
 	&CreateLedger{},
 	&Inspire{},
 	&LoadLedger{},
+	&MeasurePipeline{},
 	&ReconcilePipeline{},
 	&RunPipeline{},
 }

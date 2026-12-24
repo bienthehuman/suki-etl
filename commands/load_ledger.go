@@ -38,9 +38,7 @@ func (l *LoadLedger) Run(ctx context.Context, c *console.Console) error {
 		return err
 	}
 
-	options := l.options
-	options.RollbackShare, options.DelayShare = 0.01, 0.01
-	options.MinDelay, options.MaxDelay = 100*time.Millisecond, 500*time.Millisecond
+	options := realisticLoad(l.options.Rate, l.options.Duration, l.options.Writers)
 
 	path := l.log
 	if path == "" {

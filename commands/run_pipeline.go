@@ -7,7 +7,9 @@ import (
 
 	"go.laravel.com/console"
 	"go.laravel.com/db"
+	"go.laravel.com/event"
 
+	"app/events"
 	"app/pipeline"
 )
 
@@ -43,6 +45,9 @@ func (r *RunPipeline) Run(ctx context.Context, c *console.Console) error {
 		QueueSize:       r.queue,
 		ShutdownTimeout: 10 * time.Second,
 		GapTimeout:      5 * time.Minute,
+		Publish: func(ctx context.Context) error {
+			return event.Dispatch(ctx, events.PipelineUpdated{})
+		},
 	})
 	if err != nil {
 		return err

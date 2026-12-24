@@ -11,6 +11,11 @@ Statuses: not started, in progress, in review, merged.
 | 3 | Load generator | Merged |
 | 4 | Reader, queue, workers, checkpoint | Merged |
 | 5 | Gap tracking | Merged |
-| 6 | Totals and the reconcile command | In review |
-| 7 | Live dashboard | Not started |
-| 8 | Load test, results, README and demo recording | Not started |
+| 6 | Totals and the reconcile command | Merged |
+| 7 | Live dashboard | Merged |
+| 8 | Load test, results, README and demo recording | In review |
+
+Still to do for PR 8, on the laptop:
+
+- [ ] Run the load tests and add the results to [RESULTS.md](RESULTS.md)
+- [ ] Record shipping an order in Suki while the dashboard changes
