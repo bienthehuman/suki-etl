@@ -57,6 +57,31 @@ func (m movement) check() string {
 	return ""
 }
 
+// equal reports whether two movements hold the same values.
+func (m movement) equal(other movement) bool {
+	return m.ID == other.ID && m.ProductID == other.ProductID && m.WarehouseID == other.WarehouseID &&
+		m.Qty == other.Qty && m.Type == other.Type &&
+		same(m.ReferenceType, other.ReferenceType) && same(m.ReferenceID, other.ReferenceID) &&
+		m.CreatedAt != nil && other.CreatedAt != nil && m.CreatedAt.Equal(*other.CreatedAt)
+}
+
+func same[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+
+	return *a == *b
+}
+
+func idsOf(movements []movement) []int64 {
+	ids := make([]int64, len(movements))
+	for i, m := range movements {
+		ids[i] = m.ID
+	}
+
+	return ids
+}
+
 func storable(text string) bool {
 	return utf8.ValidString(text) && !strings.ContainsRune(text, 0)
 }

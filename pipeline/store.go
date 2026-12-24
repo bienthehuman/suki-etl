@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -22,6 +23,25 @@ func (s store) checkpoint(ctx context.Context) (int64, error) {
 	return id, err
 }
 
+func (s store) openGaps(ctx context.Context) (gaps, error) {
+	rows, err := s.db.QueryContext(ctx, "select movement_id, first_seen_at from pipeline_gaps where status = 'open'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	open := gaps{}
+	for rows.Next() {
+		var g gap
+		if err := rows.Scan(&g.id, &g.firstSeen); err != nil {
+			return nil, err
+		}
+		open[g.id] = g.firstSeen
+	}
+
+	return open, rows.Err()
+}
+
 // saveCheckpoint never moves the checkpoint back, whichever order workers
 // call it in.
 func (s store) saveCheckpoint(ctx context.Context, id int64) error {
@@ -34,8 +54,9 @@ func (s store) saveCheckpoint(ctx context.Context, id int64) error {
 	return err
 }
 
-// save stores a batch in one transaction. Rows that an earlier attempt or run
-// already stored are left alone, so saving a batch again changes nothing.
+// save stores a batch and counts it in one transaction. Rows that an earlier
+// attempt or run already stored are left alone and aren't counted, so saving a
+// batch again changes nothing.
 func (s store) save(ctx context.Context, b batch) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -56,14 +77,50 @@ func (s store) save(ctx context.Context, b batch) error {
 		valid.add(m)
 	}
 
-	if err := valid.insert(ctx, tx); err != nil {
+	inserted, err := valid.insert(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := countMovements(slices.DeleteFunc(slices.Clone(b.movements), func(m movement) bool {
+		return !inserted[m.ID]
+	})).add(ctx, tx); err != nil {
 		return err
 	}
 	if err := rejected.insert(ctx, tx); err != nil {
 		return err
 	}
 
+	// Another worker may settle a gap before the batch that opened it is
+	// saved, so opening one never overwrites how it was settled...
+	if err := saveGaps(ctx, tx, b.opened, "open", "nothing"); err != nil {
+		return err
+	}
+	if err := saveGaps(ctx, tx, b.filled, "filled", "update set status = excluded.status"); err != nil {
+		return err
+	}
+	if err := saveGaps(ctx, tx, b.abandoned, "abandoned", "update set status = excluded.status"); err != nil {
+		return err
+	}
+
 	return tx.Commit()
+}
+
+func saveGaps(ctx context.Context, tx *sql.Tx, gaps []gap, status, onConflict string) error {
+	if len(gaps) == 0 {
+		return nil
+	}
+
+	ids, firstSeen := make([]int64, len(gaps)), make([]time.Time, len(gaps))
+	for i, g := range gaps {
+		ids[i], firstSeen[i] = g.id, g.firstSeen
+	}
+	_, err := tx.ExecContext(ctx,
+		"insert into pipeline_gaps (movement_id, first_seen_at, status) "+
+			"select id, first_seen_at, $3 from unnest($1::bigint[], $2::timestamptz[]) as gaps (id, first_seen_at) "+
+			"on conflict (movement_id) do "+onConflict,
+		ids, firstSeen, status)
+
+	return err
 }
 
 // movementColumns holds movements by column, so one statement can insert them
@@ -93,18 +150,32 @@ func (c *movementColumns) add(m movement) {
 	c.createdAt = append(c.createdAt, *m.CreatedAt)
 }
 
-func (c *movementColumns) insert(ctx context.Context, tx *sql.Tx) error {
+// insert returns the IDs of the movements that weren't stored before.
+func (c *movementColumns) insert(ctx context.Context, tx *sql.Tx) (map[int64]bool, error) {
+	inserted := make(map[int64]bool, len(c.ids))
 	if len(c.ids) == 0 {
-		return nil
+		return inserted, nil
 	}
 
-	_, err := tx.ExecContext(ctx,
+	rows, err := tx.QueryContext(ctx,
 		"insert into movements (id, product_id, warehouse_id, quantity, type, reference_type, reference_id, created_at) "+
 			"select * from unnest($1::bigint[], $2::bigint[], $3::bigint[], $4::int[], $5::text[], $6::text[], $7::bigint[], $8::timestamptz[]) "+
-			"on conflict (id) do nothing",
+			"on conflict (id) do nothing returning id",
 		c.ids, c.products, c.warehouses, c.quantities, c.types, c.referenceTypes, c.referenceIDs, c.createdAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 
-	return err
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		inserted[id] = true
+	}
+
+	return inserted, rows.Err()
 }
 
 type rejectedColumns struct {

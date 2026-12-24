@@ -2,7 +2,7 @@
 
 Agos (Filipino for "flow") streams [Suki](https://github.com/bienthehuman/suki)'s stock movements into a live warehouse dashboard. It reads Suki's append-only stock ledger without changing Suki, keeps its own PostgreSQL reporting store, and is built with [Laravel for Go](https://laravel.com/go).
 
-**Status:** scaffold, reporting tables, a test ledger, a load generator and the pipeline that copies movements. Gap tracking, totals and the dashboard are not built yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
+**Status:** scaffold, reporting tables, a test ledger, a load generator a pipeline that copies and totals movements, and a command that checks it against the ledger. The dashboard is not built yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
 
 ## Requirements
 
@@ -67,12 +67,26 @@ go run . pipeline:run --workers=4 --batch=5000 --queue=8
 ```
 
 - One reader polls the ledger by ID every 200 ms and fills a bounded queue. When PostgreSQL slows down, the queue fills and the reader waits.
-- Workers save each batch in one transaction. The checkpoint moves only when every lower batch is saved, and a batch that is read twice changes nothing.
+- Workers save each batch, its stock positions and its minute totals in one transaction. The checkpoint moves only when every lower batch is saved, and a batch that is read twice changes nothing.
+- A movement can commit after one with a higher ID. When IDs are skipped, the pipeline records them in `pipeline_gaps` and rechecks them on every poll for 5 minutes. Late movements are saved as usual, and IDs that never appear are marked as abandoned, because MySQL also skips the IDs of rolled-back transactions.
 - When a database goes away, the pipeline keeps retrying, waiting up to 30 seconds between attempts.
 - On Ctrl+C or `SIGTERM` it stops reading and has 10 seconds to save what is queued.
 - Rows that fail a check go to `rejected_movements` with the reason.
 
 It refuses to start if its login can do more than read the three tables, or if a column it reads is missing.
+
+## Checking against the ledger
+
+`pipeline:reconcile` compares every movement up to the checkpoint with the ledger, then checks that the totals add up. It lists the differences and fails if there are any:
+
+```shell
+go run . pipeline:reconcile
+go run . pipeline:reconcile --fix   # repair them from the ledger
+```
+
+It can run while the pipeline does. Newer movements that the pipeline hasn't reached yet are counted but not compared. With `--fix`, the pipeline waits while the totals are corrected.
+
+When you update from a version that didn't keep totals, stop the pipeline, run `go run . migrate`, then start it again.
 
 ## Generating load
 

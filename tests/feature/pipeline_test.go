@@ -60,6 +60,7 @@ func TestAKilledPipelineNeverLosesOrRepeatsAMovement(t *testing.T) {
 	})
 	process.stop(t)
 	test.assertCopied(t)
+	test.reconcile(t).assertClean(t)
 }
 
 func TestTheQueueNeverPassesItsLimit(t *testing.T) {
@@ -101,8 +102,7 @@ func TestTheBacklogClearsAfterADatabaseOutage(t *testing.T) {
 	test.waitUntil(t, "the first movements are stored", func() bool { return test.isCopied(t) })
 
 	proxy.stop()
-	// One writer commits in ID order. Late commits need gap tracking...
-	test.load(t, loadgen.Options{Rate: 1000, Duration: 2 * time.Second, Writers: 1})
+	test.load(t, outOfOrder)
 	time.Sleep(time.Second)
 	if test.isCopied(t) {
 		t.Fatal("movements were stored during the outage")
@@ -229,6 +229,9 @@ func (p *pipelineTest) pipeline(t *testing.T, store *sql.DB, settings pipeline.C
 
 	settings.Source, settings.SourceName, settings.Store = p.reader, p.database, store
 	settings.ShutdownTimeout = 10 * time.Second
+	if settings.GapTimeout == 0 {
+		settings.GapTimeout = 5 * time.Minute
+	}
 	created, err := pipeline.New(settings)
 	if err != nil {
 		t.Fatal(err)
@@ -386,7 +389,8 @@ func (p *pipelineTest) waitUntil(t *testing.T, what string, done func() bool) {
 	}
 }
 
-// assertCopied compares every movement, column by column.
+// assertCopied compares every movement, column by column, and the totals with
+// sums that MySQL works out from the ledger.
 func (p *pipelineTest) assertCopied(t *testing.T) {
 	t.Helper()
 
@@ -398,6 +402,47 @@ func (p *pipelineTest) assertCopied(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("the store has %d movements and the ledger %d, or their contents differ", len(got), len(want))
 	}
+
+	for name, queries := range map[string][2]string{
+		"stock positions": {
+			"select concat_ws(' ', product_id, warehouse_id, sum(qty)) from " + p.database + ".stock_movements group by product_id, warehouse_id",
+			"select concat_ws(' ', product_id, warehouse_id, on_hand) from stock_positions",
+		},
+		"minute totals": {
+			"select concat_ws(' ', warehouse_id, minute, type, count(*), sum(greatest(qty, 0)), sum(greatest(-qty, 0))) from (select *, date_format(created_at, '%Y-%m-%d %H:%i') as minute from " + p.database + ".stock_movements) as ledger group by warehouse_id, minute, type",
+			"select concat_ws(' ', warehouse_id, to_char(minute at time zone 'UTC', 'YYYY-MM-DD HH24:MI'), type, movement_count, units_in, units_out) from minute_totals",
+		},
+	} {
+		want, got := readLines(t, p.admin, queries[0]), readLines(t, p.store, queries[1])
+		if !slices.Equal(got, want) {
+			t.Errorf("the %s don't match the ledger: there are %d, want %d, or their sums differ", name, len(got), len(want))
+		}
+	}
+}
+
+func readLines(t *testing.T, from *sql.DB, query string) []string {
+	t.Helper()
+
+	rows, err := from.QueryContext(t.Context(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+
+	var lines []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, line)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(lines)
+
+	return lines
 }
 
 type copiedMovement struct {
