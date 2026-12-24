@@ -2,7 +2,36 @@
 
 Agos (Filipino for "flow") streams [Suki](https://github.com/bienthehuman/suki)'s stock movements into a live warehouse dashboard. It reads Suki's append-only stock ledger without changing Suki, keeps its own PostgreSQL reporting store, and is built with [Laravel for Go](https://laravel.com/go).
 
-**Status:** scaffold, reporting tables, a test ledger, a load generator a pipeline that copies and totals movements, a command that checks it against the ledger, and a live dashboard. The load test results are not published yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
+**Load test results:** not published yet. The runs are in progress.
+
+## How it works
+
+```
+Suki (MySQL) → reader → bounded queue → workers → PostgreSQL → dashboard
+                                           └→ Reverb: "there is new data" ┘
+```
+
+One reader polls the ledger by ID, and a pool of workers saves its batches. Rows, totals and gaps are saved in one transaction, and a checkpoint marks how far everything is complete. The dashboard always reads PostgreSQL. Live updates only tell it when to look again.
+
+The hard part is that a movement can commit after one with a higher ID, and a simple reader would miss it forever. [Two fixes for movements that commit out of order](docs/OUT_OF_ORDER.md) explains how Agos solves that without changing Suki.
+
+## What it guarantees
+
+Each guarantee has a test that tries to break it. CI runs them against real MySQL and PostgreSQL, with Go's race detector on.
+
+| Guarantee | Test |
+| --- | --- |
+| No movement is lost when commits land out of order | [`TestNoMovementIsLostWhenCommitsLandOutOfOrder`](tests/feature/gaps_test.go) |
+| The gap check is really needed: without it, rows are lost | [`TestMovementsAreLostWithoutGapTracking`](tests/feature/gaps_test.go) |
+| Rolled-back movements don't block progress | [`TestRolledBackMovementsAreAbandonedWithoutStoppingTheReader`](tests/feature/gaps_test.go) |
+| A crash never double counts | [`TestAKilledPipelineNeverLosesOrRepeatsAMovement`](tests/feature/pipeline_test.go) |
+| A database outage heals by itself | [`TestTheBacklogClearsAfterADatabaseOutage`](tests/feature/pipeline_test.go) |
+| Memory stays bounded when writes slow down | [`TestTheQueueNeverPassesItsLimit`](tests/feature/pipeline_test.go) |
+| Suki can't be changed | [`TestTheReaderLoginCannotChangeTheLedger`](tests/feature/ledger_test.go) |
+| Private data stays private | [`TestASignedOutVisitorCannotJoinTheDashboardChannel`](tests/feature/dashboard_test.go) |
+| Reconcile finds and repairs errors | [`TestReconcileFindsAndRepairsPlantedErrors`](tests/feature/reconcile_test.go) |
+
+The [spec](docs/SPEC.md) has the full design, and [progress](docs/PROGRESS.md) lists what is done.
 
 ## Requirements
 
@@ -118,6 +147,21 @@ go run . ledger:load --rate=1000 --duration=10m
 It uses 20 parallel writers, mixes Suki's movement types, rolls back 1% of transactions and holds 1% open for 100 to 500 ms before committing. It fails if the committed rate misses the target by more than 5%, and refuses any database that `ledger:create` didn't make.
 
 Each committed movement is logged to a CSV file in `storage/logs` with its ID and commit time in milliseconds. The time is taken just before the commit is sent, so delays measured from it are never understated.
+
+## Load testing
+
+`pipeline:measure` checks the targets in the spec:
+
+```shell
+npx playwright install chromium   # once, for --dashboard
+go run . pipeline:measure --rate=1000 --duration=10m --dashboard
+go run . pipeline:measure --rate=5000 --duration=60s --dashboard
+go run . pipeline:measure --rate=5000 --duration=60s --workers=1   # then 2, 4 and 8
+```
+
+Each run creates its own ledger and PostgreSQL database, runs the pipeline as a separate process, reconciles, prints a table and drops both databases. It fails if any target is missed. With `--dashboard` it also starts the web app and Reverb, and watches the page in Chromium, so stop your own first. Peak memory needs macOS, Linux or WSL.
+
+[docs/RESULTS.md](docs/RESULTS.md) has the published results and how they are measured.
 
 ## Versions
 
