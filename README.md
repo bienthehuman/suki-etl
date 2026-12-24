@@ -2,7 +2,21 @@
 
 Agos (Filipino for "flow") streams [Suki](https://github.com/bienthehuman/suki)'s stock movements into a live warehouse dashboard. It reads Suki's append-only stock ledger without changing Suki, keeps its own PostgreSQL reporting store, and is built with [Laravel for Go](https://laravel.com/go).
 
-**Load test results:** not published yet. The runs are in progress.
+![The dashboard updating by itself while movements are written to the ledger](docs/demo.gif)
+
+*The dashboard during a generated load of 200 movements per second.*
+
+## Results
+
+| Target | Result on a cloud machine |
+| --- | --- |
+| 1,000 movements per second for 10 minutes | 600,003 of 600,003 stored, 0 differences |
+| 5,000 per second for 60 seconds, backlog cleared within 60 s | 300,003 of 300,003 stored, cleared in 0.04 s |
+| Commit to stored, p95 of 1 s or less | 0.25 s |
+| Commit to visible on the dashboard, p95 of 2 s or less | 1.10 s |
+| Pipeline memory under 256 MB | 39 MB |
+
+The load is generated, and the machine had 4 cores and 15 GB of memory. The targets are meant for a laptop, and those runs are still pending. [Results](docs/RESULTS.md) has the setup, the method and a comparison of 1 to 8 workers.
 
 ## How it works
 
