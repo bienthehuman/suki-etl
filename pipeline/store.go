@@ -42,6 +42,19 @@ func (s store) openGaps(ctx context.Context) (gaps, error) {
 	return open, rows.Err()
 }
 
+func (s store) saveHealth(ctx context.Context, rowsPerSecond int64, delay *time.Duration) error {
+	var milliseconds *int64
+	if delay != nil {
+		milliseconds = new(delay.Milliseconds())
+	}
+	_, err := s.db.ExecContext(ctx,
+		"insert into pipeline_health (source, rows_per_second, delay_ms) values ($1, $2, $3) "+
+			"on conflict (source) do update set rows_per_second = excluded.rows_per_second, delay_ms = excluded.delay_ms, updated_at = now()",
+		s.sourceName, rowsPerSecond, milliseconds)
+
+	return err
+}
+
 // saveCheckpoint never moves the checkpoint back, whichever order workers
 // call it in.
 func (s store) saveCheckpoint(ctx context.Context, id int64) error {

@@ -2,7 +2,7 @@
 
 Agos (Filipino for "flow") streams [Suki](https://github.com/bienthehuman/suki)'s stock movements into a live warehouse dashboard. It reads Suki's append-only stock ledger without changing Suki, keeps its own PostgreSQL reporting store, and is built with [Laravel for Go](https://laravel.com/go).
 
-**Status:** scaffold, reporting tables, a test ledger, a load generator a pipeline that copies and totals movements, and a command that checks it against the ledger. The dashboard is not built yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
+**Status:** scaffold, reporting tables, a test ledger, a load generator a pipeline that copies and totals movements, a command that checks it against the ledger, and a live dashboard. The load test results are not published yet. See the [spec](docs/SPEC.md) and [progress](docs/PROGRESS.md).
 
 ## Requirements
 
@@ -20,6 +20,7 @@ docker run -d --name agos-mysql -e MYSQL_ROOT_PASSWORD=secret -p 127.0.0.1:3306:
 npm ci
 go run . key:generate
 go run . migrate
+go run . db:seed             # adds test@example.com with the password "password"
 go run . ledger:create       # wait for MySQL to finish starting first
 npm run build
 go run .                    # http://localhost:8000
@@ -69,11 +70,29 @@ go run . pipeline:run --workers=4 --batch=5000 --queue=8
 - One reader polls the ledger by ID every 200 ms and fills a bounded queue. When PostgreSQL slows down, the queue fills and the reader waits.
 - Workers save each batch, its stock positions and its minute totals in one transaction. The checkpoint moves only when every lower batch is saved, and a batch that is read twice changes nothing.
 - A movement can commit after one with a higher ID. When IDs are skipped, the pipeline records them in `pipeline_gaps` and rechecks them on every poll for 5 minutes. Late movements are saved as usual, and IDs that never appear are marked as abandoned, because MySQL also skips the IDs of rolled-back transactions.
+- Product names, warehouse names and reorder points are copied from the ledger every 60 seconds.
+- At most once per second, it records its health and tells open dashboards to update. If Reverb is down, movements are still copied.
 - When a database goes away, the pipeline keeps retrying, waiting up to 30 seconds between attempts.
 - On Ctrl+C or `SIGTERM` it stops reading and has 10 seconds to save what is queued.
 - Rows that fail a check go to `rejected_movements` with the reason.
 
 It refuses to start if its login can do more than read the three tables, or if a column it reads is missing.
+
+## The dashboard
+
+The dashboard needs three processes, each in its own terminal:
+
+```shell
+go run . reverb:start       # the WebSocket server, on port 8080
+go run . pipeline:run
+go run .                    # http://localhost:8000/dashboard
+```
+
+Signed-in users see units in and out today, movements per minute, top moving products, low stock and the pipeline's health, for all warehouses or one. Updates carry no data. They tell the page to read PostgreSQL again, so a missed update never leaves a wrong number behind.
+
+If no update arrives for 10 seconds, the page says its data may be out of date. An idle pipeline still reports every 5 seconds, so a quiet ledger doesn't trigger that.
+
+`db:seed` is for development only, because its password is public. The Reverb key in `.env` is built into the page, so run `npm run build` again after changing it.
 
 ## Checking against the ledger
 

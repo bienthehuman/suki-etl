@@ -36,6 +36,10 @@ type Config struct {
 	QueueSize       int
 	ShutdownTimeout time.Duration
 
+	// Publish announces that PostgreSQL has newer data. It is called at most
+	// once per second. Without it, the pipeline reports nothing.
+	Publish func(context.Context) error
+
 	// GapTimeout is how long a missing movement ID is rechecked before it is
 	// taken for a rollback.
 	GapTimeout time.Duration
@@ -51,6 +55,7 @@ type Pipeline struct {
 	queue    chan batch
 
 	read, saved atomic.Int64
+	delay       atomic.Pointer[time.Duration]
 }
 
 // Stats counts the rows read from the ledger and saved to PostgreSQL since
@@ -102,6 +107,13 @@ func (p *Pipeline) Run(ctx context.Context) error {
 	for range p.config.Workers {
 		workers.Go(func() { p.work(saving) })
 	}
+
+	var background sync.WaitGroup
+	background.Go(func() { p.refreshCatalog(ctx) })
+	if p.config.Publish != nil {
+		background.Go(func() { p.publish(ctx) })
+	}
+	defer background.Wait()
 
 	p.readFrom(ctx, checkpoint, open)
 	close(p.queue)
@@ -202,6 +214,7 @@ func (p *Pipeline) work(ctx context.Context) {
 			continue
 		}
 		p.saved.Add(int64(len(b.movements)))
+		p.measureDelay(b.movements)
 
 		if checkpoint, moved := p.progress.finish(b); moved {
 			_ = retry(ctx, "Saving the checkpoint", func(ctx context.Context) error {

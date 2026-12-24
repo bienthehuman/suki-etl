@@ -12,5 +12,5 @@ Statuses: not started, in progress, in review, merged.
 | 4 | Reader, queue, workers, checkpoint | Merged |
 | 5 | Gap tracking | Merged |
 | 6 | Totals and the reconcile command | In review |
-| 7 | Live dashboard | Not started |
+| 7 | Live dashboard | In review |
 | 8 | Load test, results, README and demo recording | Not started |
